@@ -3,6 +3,7 @@ Text-to-speech service for handling speech generation.
 """
 import logging
 import tempfile
+import threading
 from typing import Callable, Iterator
 
 import ffmpeg
@@ -10,6 +11,17 @@ import ffmpeg
 from ..models import CreateSpeechRequest, ResponseFormatEnum
 
 logger = logging.getLogger(__name__)
+
+# One generation at a time per model. Engines keep their model, its voice conditioning
+# and the GPU in shared state, so two requests for the same model must not run at once:
+# the second waits here (in a worker thread, never on the event loop).
+_generation_locks: dict[str, threading.Lock] = {}
+_generation_locks_guard = threading.Lock()
+
+
+def _generation_lock(model: str) -> threading.Lock:
+    with _generation_locks_guard:
+        return _generation_locks.setdefault(model, threading.Lock())
 
 
 def generate_speech_stream(request: CreateSpeechRequest) -> Iterator[bytes]:
@@ -20,7 +32,13 @@ def generate_speech_stream(request: CreateSpeechRequest) -> Iterator[bytes]:
 
     logger.info(f"[generate_speech_stream] model={model} voice={request.voice} speed={request.speed} params={params}")
 
-    return _call_tts_streaming_adapter(model, text, request.voice, request.speed, params)
+    def locked() -> Iterator[bytes]:
+        # The lock is taken when the first chunk is asked for and released when the
+        # stream ends, fails or is closed (a client that went away).
+        with _generation_lock(model):
+            yield from _call_tts_streaming_adapter(model, text, request.voice, request.speed, params)
+
+    return locked()
 
 
 def generate_speech(request: CreateSpeechRequest) -> bytes:
@@ -31,16 +49,16 @@ def generate_speech(request: CreateSpeechRequest) -> bytes:
 
     logger.info(f"[generate_speech] model={model} voice={request.voice} speed={request.speed} params={params}")
 
-    if model == "global_preset":
-        result = _preset_adapter(request, text)
-    else:
-        result = _call_tts_adapter(model, text, request.voice, request.speed, params)
+    with _generation_lock(model):
+        if model == "global_preset":
+            result = _preset_adapter(request, text)
+        else:
+            result = _call_tts_adapter(model, text, request.voice, request.speed, params)
 
-    if params.get("rvc_params"):
-        result = rvc_adapter(result, params["rvc_params"])
+        if params.get("rvc_params"):
+            result = rvc_adapter(result, params["rvc_params"])
 
-    result = webui_to_wav(result)
-    return result
+        return webui_to_wav(result)
 
 
 def get_content_type(format: ResponseFormatEnum) -> str:

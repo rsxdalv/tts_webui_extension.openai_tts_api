@@ -36,6 +36,8 @@ Model ids: `kokoro` (same as `hexgrad/Kokoro-82M`), `chatterbox`, `f5-tts`, `sty
   [preset](#presets) instead.
 - `response_format` is accepted but **nothing is converted**: the body is always WAV and the response says
   `audio/wav`. Ask for `wav`.
+- Requests for the same model run **one at a time**: a second request waits for the first to finish. Other routes
+  (`/v1/models`, the voice lists) stay responsive meanwhile. Different models can run at the same time.
 - `stream` is `false` unless you send `true` (only `chatterbox` streams). A streamed WAV has no final length in
   its header, so players that need a seekable file want `stream: false`.
 
@@ -116,5 +118,5 @@ and the engine params itself, and has a streaming mode `blob` for browsers witho
 built-in OpenAI-compatible provider cannot send params, so use `global_preset` with it.
 
 Two things can still go wrong: a second program already on port 7778 (the voice list then comes from the wrong
-server), and starting a new generation while audio is playing, which can overlap or fail
-(see TTS-WebUI#601).
+server), and the extension's streaming playback overlapping when a new generation starts while audio is still
+playing (see TTS-WebUI#601; that part is in the SillyTavern extension, not in this API).

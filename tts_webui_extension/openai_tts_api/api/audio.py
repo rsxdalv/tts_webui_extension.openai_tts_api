@@ -6,6 +6,7 @@ import uuid
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Request, Response
 from fastapi.responses import StreamingResponse
+from fastapi.concurrency import run_in_threadpool
 
 from ..models import CreateSpeechRequest, ResponseFormatEnum
 from ..services import (
@@ -44,7 +45,9 @@ async def create_speech(
             )
         else:
             # Return regular response for non-streaming models or when streaming is disabled
-            audio_data = generate_speech(request)
+            # In a worker thread: generating takes seconds and must not block the event
+            # loop, which also has to answer /v1/models, the voice lists and other requests.
+            audio_data = await run_in_threadpool(generate_speech, request)
             return Response(
                 content=audio_data,
                 media_type=content_type,
