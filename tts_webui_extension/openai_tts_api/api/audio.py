@@ -20,6 +20,27 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/v1/audio", tags=["audio"])
 
+# The formats the Go core can make from our WAV (core/internal/audioenc). mp3 and
+# aac have no built-in encoder, so they stay WAV.
+_CORE_FORMATS = {ResponseFormatEnum.FLAC, ResponseFormatEnum.OPUS, ResponseFormatEnum.PCM}
+
+
+def _in_requested_format(wav: bytes, fmt: ResponseFormatEnum):
+    """Return (bytes, content_type, extension) for the response.
+
+    flac, opus and pcm (24 kHz, raw) are made by the Go core. Without the core (the
+    API started on its own) or for mp3 and aac, the answer stays WAV and says so.
+    """
+    if fmt in _CORE_FORMATS:
+        try:
+            from tts_webui.core_bridge import bridge
+
+            data, content_type = bridge.audio.encode(wav, fmt.value)
+            return data, content_type, fmt.value
+        except Exception as e:  # CoreBridgeError, or no tts_webui when run standalone
+            logger.warning("could not make %s in the core (%s); answering WAV", fmt.value, e)
+    return wav, get_content_type(ResponseFormatEnum.WAV), "wav"
+
 
 @router.post("/speech")
 async def create_speech(
@@ -28,9 +49,9 @@ async def create_speech(
     """Generate speech from text using various TTS models."""
     try:
         # Every engine path returns WAV (generate_speech ends in webui_to_wav and the
-        # streaming adapters send a WAV header). response_format is accepted for
-        # OpenAI compatibility but nothing converts, so the headers must describe the
-        # body: claiming audio/mpeg for WAV bytes breaks clients that trust them.
+        # streaming adapters send a WAV header). A streamed response stays WAV; a whole
+        # one may be converted (_in_requested_format). Either way the headers must
+        # describe the body: claiming audio/mpeg for WAV bytes breaks clients.
         content_type = get_content_type(ResponseFormatEnum.WAV)
 
         if request.stream and request.model == "chatterbox":
@@ -48,11 +69,14 @@ async def create_speech(
             # In a worker thread: generating takes seconds and must not block the event
             # loop, which also has to answer /v1/models, the voice lists and other requests.
             audio_data = await run_in_threadpool(generate_speech, request)
+            audio_data, content_type, extension = await run_in_threadpool(
+                _in_requested_format, audio_data, request.response_format
+            )
             return Response(
                 content=audio_data,
                 media_type=content_type,
                 headers={
-                    "Content-Disposition": f"attachment; filename=speech_{uuid.uuid4()}.wav"
+                    "Content-Disposition": f"attachment; filename=speech_{uuid.uuid4()}.{extension}"
                 },
             )
 

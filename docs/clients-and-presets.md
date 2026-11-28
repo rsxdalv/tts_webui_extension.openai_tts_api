@@ -7,7 +7,7 @@ The extension serves an OpenAI-style text-to-speech API on port **7778** (start 
 
 | Route | What it does |
 |---|---|
-| `POST /v1/audio/speech` | Generate speech. Always answers a **WAV** file (see below). |
+| `POST /v1/audio/speech` | Generate speech: a **WAV** file, or flac, opus or pcm when the TTS WebUI core is running (see below). |
 | `GET /v1/models`, `GET /v1/models/{id}` | OpenAI-style model list (`{"object":"list","data":[{"id":...}]}`), for clients that check a provider. |
 | `GET /v1/audio/models` | The same ids as `{"models":[{"id":...}]}`. |
 | `GET /v1/audio/voices`, `GET /v1/audio/voices/{model}` | Voices, or the voices of one model (for `global_preset`: the preset names). |
@@ -34,8 +34,10 @@ Model ids: `kokoro` (same as `hexgrad/Kokoro-82M`), `chatterbox`, `f5-tts`, `sty
 - `voice`: what it means depends on the engine, see the next section.
 - `params`: engine arguments, passed by name. Clients that cannot send `params` (Open WebUI) use a
   [preset](#presets) instead.
-- `response_format` is accepted but **nothing is converted**: the body is always WAV and the response says
-  `audio/wav`. Ask for `wav`.
+- `response_format`: `wav` is the default. `flac`, `opus` (Ogg Opus) and `pcm` (raw 16-bit samples at 24 kHz, as
+  OpenAI's) are made by the TTS WebUI core (the launcher); `Content-Type` says what you got. **`mp3` and `aac` are
+  not built in: you get a WAV and the response says `audio/wav`.** The same happens for the other formats when the
+  API runs without the core, and for `stream: true`, which is always WAV.
 - Requests for the same model run **one at a time**: a second request waits for the first to finish. Other routes
   (`/v1/models`, the voice lists) stay responsive meanwhile. Different models can run at the same time.
 - `stream` is `false` unless you send `true` (only `chatterbox` streams). A streamed WAV has no final length in
