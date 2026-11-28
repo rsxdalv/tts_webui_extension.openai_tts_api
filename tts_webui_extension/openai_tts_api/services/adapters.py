@@ -26,7 +26,12 @@ register_tts_adapter("hexgrad/Kokoro-82M", _kokoro_adapter)
 def _chatterbox_adapter(model: str, text: str, voice: str | None, speed: float | None, params: dict) -> dict:
     from tts_webui_extension.chatterbox.api import tts
 
-    audio_prompt_path = None if voice == "random" else voice
+    # The reference clip is the request's voice, or params.audio_prompt_path (what a
+    # preset uses). Chatterbox's language is params.language_id, not "language".
+    params = dict(params)
+    audio_prompt_path = params.pop("audio_prompt_path", None)
+    if audio_prompt_path is None and voice != "random":
+        audio_prompt_path = voice
 
     if "chunked" not in params:
         params["chunked"] = True

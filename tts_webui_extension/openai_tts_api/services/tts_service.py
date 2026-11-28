@@ -80,11 +80,15 @@ def _preset_adapter(request: CreateSpeechRequest, text):
     from ..utils import preset_manager
     
     params_preset = preset_manager.get_preset(request.model, request.voice)
-    params = params_preset.get("params", {})
+    params = dict(params_preset.get("params", {}))
     model = params_preset.get("model", None)
     rvc_params = params_preset.get("rvc_params", {})
 
-    audio_result = _generic_tts_adapter(model, text, request.voice, request.speed, params)
+    # request.voice only names the preset. The voice the engine gets is the preset's own
+    # (params.voice, if any): passing both made engines fail with "got multiple values
+    # for keyword argument 'voice'", including the shipped kokoro preset.
+    voice = params.pop("voice", None)
+    audio_result = _generic_tts_adapter(model, text, voice, request.speed, params)
 
     if rvc_params:
         return rvc_adapter(audio_result, rvc_params)
