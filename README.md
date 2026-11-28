@@ -25,6 +25,8 @@ pip install git+https://github.com/rsxdalv/extension_chatterbox@main
 
 ## Usage
 
+Using it from Open WebUI, SillyTavern or another client, and how presets work: [docs/clients-and-presets.md](docs/clients-and-presets.md).
+
 ### Authentication
 
 You can optionally protect the API with an API key.
@@ -117,6 +119,6 @@ with client.audio.speech.with_streaming_response.create(
     },
 ) as response:
     audio = response.read()
-    with open("audio.mp3", "wb") as f:
+    with open("audio.wav", "wb") as f:
         f.write(audio)
 ```
