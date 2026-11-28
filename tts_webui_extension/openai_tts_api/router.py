@@ -81,6 +81,7 @@ async def _auth_middleware_entry(request: Request, call_next):
 # Include route modules
 app.include_router(audio.router)
 app.include_router(models.router)
+app.include_router(models.openai_router)
 app.include_router(info.router)
 app.include_router(proxy.router)
 

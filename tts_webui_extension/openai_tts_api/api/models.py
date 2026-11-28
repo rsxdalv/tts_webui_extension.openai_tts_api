@@ -11,6 +11,37 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/v1/audio", tags=["models", "voices"])
 
+# OpenAI's own listing lives at /v1/models. Clients and platforms that verify a
+# provider (Open WebUI, MCP clients, ...) call that path, not /v1/audio/models.
+openai_router = APIRouter(prefix="/v1", tags=["models"])
+
+
+def _openai_model(model: dict) -> dict:
+    return {
+        "id": model["id"],
+        "object": "model",
+        "created": 0,
+        "owned_by": "tts-webui",
+    }
+
+
+@openai_router.get("/models")
+async def list_openai_models():
+    """OpenAI-compatible model list: {"object": "list", "data": [{"id": ...}]}."""
+    return {
+        "object": "list",
+        "data": [_openai_model(m) for m in get_available_models()],
+    }
+
+
+@openai_router.get("/models/{model_id}")
+async def retrieve_openai_model(model_id: str):
+    """OpenAI-compatible single model lookup."""
+    for model in get_available_models():
+        if model["id"] == model_id:
+            return _openai_model(model)
+    raise HTTPException(status_code=404, detail=f"The model '{model_id}' does not exist")
+
 
 @router.get("/models")
 async def get_models():
