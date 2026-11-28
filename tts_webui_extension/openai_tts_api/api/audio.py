@@ -7,7 +7,7 @@ import uuid
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Request, Response
 from fastapi.responses import StreamingResponse
 
-from ..models import CreateSpeechRequest
+from ..models import CreateSpeechRequest, ResponseFormatEnum
 from ..services import (
     generate_speech,
     generate_speech_stream,
@@ -26,7 +26,11 @@ async def create_speech(
 ):
     """Generate speech from text using various TTS models."""
     try:
-        content_type = get_content_type(request.response_format)
+        # Every engine path returns WAV (generate_speech ends in webui_to_wav and the
+        # streaming adapters send a WAV header). response_format is accepted for
+        # OpenAI compatibility but nothing converts, so the headers must describe the
+        # body: claiming audio/mpeg for WAV bytes breaks clients that trust them.
+        content_type = get_content_type(ResponseFormatEnum.WAV)
 
         if request.stream and request.model == "chatterbox":
             # Return streaming response for chatterbox
@@ -34,7 +38,7 @@ async def create_speech(
                 generate_speech_stream(request),
                 media_type=content_type,
                 headers={
-                    "Content-Disposition": f"attachment; filename=speech_{uuid.uuid4()}.{request.response_format}",
+                    "Content-Disposition": f"attachment; filename=speech_{uuid.uuid4()}.wav",
                     "Transfer-Encoding": "chunked",
                 },
             )
@@ -45,7 +49,7 @@ async def create_speech(
                 content=audio_data,
                 media_type=content_type,
                 headers={
-                    "Content-Disposition": f"attachment; filename=speech_{uuid.uuid4()}.{request.response_format}"
+                    "Content-Disposition": f"attachment; filename=speech_{uuid.uuid4()}.wav"
                 },
             )
 
