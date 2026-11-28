@@ -142,7 +142,7 @@ def create_app(
 
 def serve(
     app: FastAPI,
-    host: str = "0.0.0.0",
+    host: str = "127.0.0.1",
     port: int = 8000,
 ) -> None:
     """Run *app* with uvicorn.  Blocks until the server exits."""

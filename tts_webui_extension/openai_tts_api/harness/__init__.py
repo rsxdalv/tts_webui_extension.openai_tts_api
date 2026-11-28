@@ -59,7 +59,7 @@ def setup_oai_server(
     model: Optional[str] = None,
     register_with: Optional[str] = None,
     main_api_key: Optional[str] = None,
-    host: str = "0.0.0.0",
+    host: str = "127.0.0.1",
     port: Optional[int] = None,
 ) -> threading.Thread:
     """Start a non-blocking OpenAI-compatible TTS server in a daemon thread.
@@ -80,7 +80,9 @@ def setup_oai_server(
     main_api_key:
         Optional bearer token for the main server's registration endpoint.
     host:
-        Host to bind to (default ``"0.0.0.0"``).
+        Host to bind to (default ``"127.0.0.1"``: the server is reached through
+        the main server, which is where the API key is checked; ``"0.0.0.0"``
+        would open it, without that key, to every device on the network).
     port:
         Port to listen on.  Defaults to ``GRADIO_SERVER_PORT + 2000``
         (i.e. 29770 when ``GRADIO_SERVER_PORT`` is not set).
@@ -95,17 +97,23 @@ def setup_oai_server(
     port = port if port is not None else (gradio_port + _PORT_OFFSET)
     register_with = register_with or os.environ.get("OPENAI_PROXY_HOST", _DEFAULT_UPSTREAM)
 
+    # The key this server enforces (app.py reads the same variable) is also the key
+    # the main server must send, so it is registered with it.
+    effective_key = api_key or os.environ.get("OAI_TTS_API_KEY") or None
     on_startup: Optional[Callable] = None
     on_shutdown: Optional[Callable] = None
 
     if model and register_with:
-        _server_url = f"http://localhost:{port}"
+        # Registered by address, not "localhost": that may resolve to ::1, where a
+        # server bound to 127.0.0.1 does not listen.
+        _reg_host = "127.0.0.1" if host in ("", "0.0.0.0", "::", "localhost", "127.0.0.1") else host
+        _server_url = f"http://{_reg_host}:{port}"
 
         def on_startup():
             register(
                 model=model,
                 url=_server_url,
-                api_key=api_key,
+                api_key=effective_key,
                 host=register_with,
                 main_api_key=main_api_key,
             )
@@ -120,7 +128,7 @@ def setup_oai_server(
     app = create_app(
         tts_fn,
         get_voices_fn,
-        api_key=api_key,
+        api_key=effective_key,
         on_startup=on_startup,
         on_shutdown=on_shutdown,
     )
