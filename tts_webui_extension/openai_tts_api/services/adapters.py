@@ -7,10 +7,16 @@ from tts_webui_extension.openai_tts_api.services.tts_adapter_registry import (
 )
 
 
+_KOKORO_DEFAULT_REPO = "hexgrad/Kokoro-82M"
+
+
 def _kokoro_adapter(model: str, text: str, voice: str | None, speed: float | None, params: dict) -> dict:
     from tts_webui_extension.kokoro.main import tts
 
-    return tts(text=text, voice=voice, speed=speed, model_name=model, **params)
+    # "kokoro" is the short id this API lists; Kokoro itself wants a Hugging Face
+    # repo id, and passing "kokoro" made it look for a repo of that name.
+    kwargs = {"model_name": _KOKORO_DEFAULT_REPO if model == "kokoro" else model, **params}
+    return tts(text=text, voice=voice, speed=speed, **kwargs)
 
 
 register_tts_adapter("kokoro", _kokoro_adapter)
