@@ -20,16 +20,23 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/v1/audio", tags=["audio"])
 
-# The formats the Go core can make from our WAV (core/internal/audioenc). mp3 and
-# aac have no built-in encoder, so they stay WAV.
-_CORE_FORMATS = {ResponseFormatEnum.FLAC, ResponseFormatEnum.OPUS, ResponseFormatEnum.PCM}
+# The formats the Go core can make from our WAV (core/internal/audioenc): flac, opus
+# and pcm itself; mp3 and aac by running ffmpeg, when the core finds one.
+_CORE_FORMATS = {
+    ResponseFormatEnum.FLAC,
+    ResponseFormatEnum.OPUS,
+    ResponseFormatEnum.PCM,
+    ResponseFormatEnum.MP3,
+    ResponseFormatEnum.AAC,
+}
 
 
 def _in_requested_format(wav: bytes, fmt: ResponseFormatEnum):
     """Return (bytes, content_type, extension) for the response.
 
-    flac, opus and pcm (24 kHz, raw) are made by the Go core. Without the core (the
-    API started on its own) or for mp3 and aac, the answer stays WAV and says so.
+    flac, opus and pcm (24 kHz, raw) are made by the Go core, mp3 and aac by ffmpeg
+    through it. Without the core (the API started on its own), or without an ffmpeg
+    for mp3 and aac, the answer stays WAV and says so.
     """
     if fmt in _CORE_FORMATS:
         try:
