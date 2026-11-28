@@ -43,7 +43,9 @@ class CreateSpeechRequest(BaseModel):
         default=None, description="Additional parameters for the TTS engine"
     )
     stream: bool = Field(
-        default=True, description="Whether to stream the audio response"
+        default=False,
+        description="Stream the audio as it is generated (chatterbox only). "
+        "A streamed WAV has no final length in its header.",
     )
 
     @validator("voice", pre=True, always=True)
