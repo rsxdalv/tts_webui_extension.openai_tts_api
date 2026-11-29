@@ -23,6 +23,7 @@ from typing import Callable, Optional
 
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 logger = logging.getLogger(__name__)
@@ -50,6 +51,7 @@ def create_app(
     api_key: Optional[str] = None,
     on_startup: Optional[Callable] = None,
     on_shutdown: Optional[Callable] = None,
+    stream_fn: Optional[Callable] = None,
 ) -> FastAPI:
     """Create and return a minimal OpenAI-compatible TTS FastAPI app.
 
@@ -71,6 +73,10 @@ def create_app(
     on_shutdown:
         Optional zero-argument callable invoked (in a thread) before the server
         shuts down.  Useful for self-unregistration.
+    stream_fn:
+        Optional ``(model, text, voice, speed, params) -> iterable of bytes``: a streamed
+        WAV (see ``helpers.wav_stream``). It answers requests with ``stream: true``;
+        without it those get the whole WAV like any other.
     """
     _key = api_key or os.environ.get("OAI_TTS_API_KEY") or None
 
@@ -116,6 +122,17 @@ def create_app(
     @app.post("/v1/audio/speech")
     async def speech(req: SpeechRequest):
         try:
+            if req.stream and stream_fn is not None:
+                chunks = iter(stream_fn(req.model, req.input, req.resolved_voice, req.speed, req.params or {}))
+                # pulled here so a failure before any audio is still an HTTP 500
+                first = await asyncio.to_thread(next, chunks, None)
+
+                def body():
+                    if first is not None:
+                        yield first
+                    yield from chunks
+
+                return StreamingResponse(body(), media_type="audio/wav")
             result = tts_fn(req.model, req.input, req.resolved_voice, req.speed, req.params or {})
             if isinstance(result, dict):
                 from .helpers import result_to_wav

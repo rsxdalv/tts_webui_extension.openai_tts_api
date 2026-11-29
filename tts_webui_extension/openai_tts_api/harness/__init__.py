@@ -40,10 +40,10 @@ import threading
 from typing import Callable, Optional
 
 from .app import create_app, serve
-from .helpers import result_to_wav
+from .helpers import result_to_wav, wav_stream
 from .register import register, unregister
 
-__all__ = ["setup_oai_server", "create_app", "serve", "register", "unregister", "result_to_wav"]
+__all__ = ["setup_oai_server", "create_app", "serve", "register", "unregister", "result_to_wav", "wav_stream"]
 
 logger = logging.getLogger(__name__)
 
@@ -61,6 +61,7 @@ def setup_oai_server(
     main_api_key: Optional[str] = None,
     host: str = "127.0.0.1",
     port: Optional[int] = None,
+    stream_fn: Optional[Callable] = None,
 ) -> threading.Thread:
     """Start a non-blocking OpenAI-compatible TTS server in a daemon thread.
 
@@ -86,6 +87,10 @@ def setup_oai_server(
     port:
         Port to listen on.  Defaults to ``GRADIO_SERVER_PORT + 2000``
         (i.e. 29770 when ``GRADIO_SERVER_PORT`` is not set).
+    stream_fn:
+        Optional ``(model, text, voice, speed, params) -> iterable of bytes`` answering
+        requests with ``stream: true`` as a streamed WAV (``wav_stream`` builds one from
+        the chunks an engine yields).
 
     Returns
     -------
@@ -131,6 +136,7 @@ def setup_oai_server(
         api_key=effective_key,
         on_startup=on_startup,
         on_shutdown=on_shutdown,
+        stream_fn=stream_fn,
     )
 
     config = uvicorn.Config(app, host=host, port=port, log_level="info")
