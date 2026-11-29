@@ -34,10 +34,11 @@ def free_port():
         return s.getsockname()[1]
 
 
-def serve(stream_fn):
+def serve(stream_fn, tts_fn=None):
     port = free_port()
     harness.setup_oai_server(
-        tts_fn=lambda *a: b"RIFFxxxxWAVE", get_voices_fn=lambda m: [], stream_fn=stream_fn,
+        tts_fn=tts_fn or (lambda *a: b"RIFFxxxxWAVE"), get_voices_fn=lambda m: [{"value": "v", "label": "V"}],
+        stream_fn=stream_fn,
         host="127.0.0.1", port=port, register_with=None,
     )
     for _ in range(100):
@@ -110,6 +111,144 @@ class StreamTest(unittest.TestCase):
         self.assertEqual(resp.status, 500)
         self.assertIn("no gpu", resp.read().decode())
         conn.close()
+
+
+def get(port, path, timeout=10):
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
+    conn.request("GET", path)
+    resp = conn.getresponse()
+    body = resp.read()
+    conn.close()
+    return resp.status, body
+
+
+class OneAtATimeTest(unittest.TestCase):
+    """A generation never blocks the event loop and never overlaps another one."""
+
+    def test_voices_are_answered_while_a_generation_runs(self):
+        entered, gate = threading.Event(), threading.Event()
+
+        def tts_fn(*a):
+            entered.set()
+            gate.wait(10)
+            return b"RIFFxxxxWAVE"
+
+        port = serve(None, tts_fn)
+        out = {}
+        t = threading.Thread(target=lambda: out.update(r=post(port)[1].read()))
+        t.start()
+        self.assertTrue(entered.wait(5))
+        started = time.time()
+        status, _ = get(port, "/v1/audio/voices/m", timeout=3)  # would time out if the loop were blocked
+        self.assertEqual(status, 200)
+        self.assertLess(time.time() - started, 2)
+        gate.set()
+        t.join()
+        self.assertEqual(out["r"], b"RIFFxxxxWAVE")
+
+    def test_two_generations_never_overlap(self):
+        lock, state = threading.Lock(), {"now": 0, "max": 0}
+
+        def tts_fn(*a):
+            with lock:
+                state["now"] += 1
+                state["max"] = max(state["max"], state["now"])
+            time.sleep(0.3)
+            with lock:
+                state["now"] -= 1
+            return b"RIFFxxxxWAVE"
+
+        port = serve(None, tts_fn)
+        threads = [threading.Thread(target=lambda: post(port)[1].read()) for _ in range(3)]
+        [t.start() for t in threads]
+        [t.join() for t in threads]
+        self.assertEqual(state["max"], 1)
+
+    def test_a_stream_holds_the_slot_until_it_ends(self):
+        gate = threading.Event()
+
+        def stream_fn(*a):
+            def gen():
+                yield chunk(10)
+                gate.wait(10)
+                yield chunk(10)
+
+            return helpers.wav_stream(gen())
+
+        port = serve(stream_fn)
+        conn, resp = post(port, stream=True)
+        self.assertEqual(len(resp.read(44 + 20)), 64)
+        done = {}
+
+        def other():
+            c, r = post(port)  # waits for the stream
+            done["body"] = r.read()
+            done["at"] = time.time()
+            c.close()
+
+        t = threading.Thread(target=other)
+        t.start()
+        time.sleep(0.5)
+        self.assertNotIn("body", done)
+        released = time.time()
+        gate.set()
+        resp.read()
+        conn.close()
+        t.join(10)
+        self.assertEqual(done["body"], b"RIFFxxxxWAVE")
+        self.assertGreaterEqual(done["at"], released)
+
+    def test_the_slot_is_freed_when_the_client_leaves_mid_stream(self):
+        gate = threading.Event()
+
+        def stream_fn(*a):
+            def gen():
+                yield chunk(10)
+                gate.wait(10)
+                yield chunk(10)
+
+            return helpers.wav_stream(gen())
+
+        port = serve(stream_fn)
+        conn, resp = post(port, stream=True)
+        resp.read(44 + 20)
+        conn.close()  # the client goes away while the engine is still generating
+        gate.set()
+        conn2, resp2 = post(port)
+        self.assertEqual(resp2.read(), b"RIFFxxxxWAVE")
+        conn2.close()
+
+    def test_the_slot_is_freed_when_a_stream_fails_first(self):
+        def stream_fn(*a):
+            raise RuntimeError("no gpu")
+            yield
+
+        port = serve(stream_fn)
+        conn, resp = post(port, stream=True)
+        self.assertEqual(resp.status, 500)
+        resp.read()
+        conn.close()
+        conn2, resp2 = post(port)
+        self.assertEqual(resp2.read(), b"RIFFxxxxWAVE")
+        conn2.close()
+
+    def test_a_failed_generation_frees_the_slot_too(self):
+        calls = []
+
+        def tts_fn(*a):
+            calls.append(1)
+            if len(calls) == 1:
+                raise RuntimeError("boom")
+            return b"RIFFxxxxWAVE"
+
+        port = serve(None, tts_fn)
+        conn, resp = post(port)
+        self.assertEqual(resp.status, 500)
+        resp.read()
+        conn.close()
+        conn2, resp2 = post(port)
+        self.assertEqual(resp2.read(), b"RIFFxxxxWAVE")
+        conn2.close()
 
 
 if __name__ == "__main__":

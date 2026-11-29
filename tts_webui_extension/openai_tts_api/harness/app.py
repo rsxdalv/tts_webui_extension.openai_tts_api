@@ -18,15 +18,33 @@ API surface exposed by the returned app
 import asyncio
 import logging
 import os
+import threading
 from contextlib import asynccontextmanager
 from typing import Callable, Optional
 
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
+from starlette.background import BackgroundTask
 from pydantic import BaseModel, Field
 
 logger = logging.getLogger(__name__)
+
+
+class _Once:
+    """Calls ``fn`` the first time only (a lock must be released exactly once)."""
+
+    def __init__(self, fn):
+        self._fn = fn
+        self._lock = threading.Lock()
+        self._done = False
+
+    def __call__(self):
+        with self._lock:
+            if self._done:
+                return
+            self._done = True
+        self._fn()
 
 
 class SpeechRequest(BaseModel):
@@ -119,32 +137,63 @@ def create_app(
             return await call_next(request)
         return Response(status_code=401, content=b"Unauthorized")
 
+    # One generation at a time: an engine holds one model (and often global state, such as an
+    # interruption flag), and two generations at once on one GPU only slow each other down.
+    # The lock is taken in worker threads, never on the event loop, so /voices and the health
+    # probes keep answering while a generation runs.
+    generation = threading.Lock()
+
     @app.post("/v1/audio/speech")
     async def speech(req: SpeechRequest):
+        args = (req.model, req.input, req.resolved_voice, req.speed, req.params or {})
+        held = False
         try:
             if req.stream and stream_fn is not None:
-                chunks = iter(stream_fn(req.model, req.input, req.resolved_voice, req.speed, req.params or {}))
-                # pulled here so a failure before any audio is still an HTTP 500
-                first = await asyncio.to_thread(next, chunks, None)
+                await asyncio.to_thread(generation.acquire)
+                held = True
+                release = _Once(generation.release)
+
+                def start():
+                    chunks = iter(stream_fn(*args))
+                    # pulled here so a failure before any audio is still an HTTP 500
+                    return chunks, next(chunks, None)
+
+                chunks, first = await asyncio.to_thread(start)
 
                 def body():
-                    if first is not None:
-                        yield first
-                    yield from chunks
+                    try:
+                        if first is not None:
+                            yield first
+                        yield from chunks
+                    finally:
+                        close = getattr(chunks, "close", None)
+                        if close:
+                            close()
+                        release()
 
-                return StreamingResponse(body(), media_type="audio/wav")
-            result = tts_fn(req.model, req.input, req.resolved_voice, req.speed, req.params or {})
-            if isinstance(result, dict):
-                from .helpers import result_to_wav
-                result = result_to_wav(result)
-            # Detect if (SAMPLE_RATE, audio_numpy) format is returned and convert to WAV if so
-            elif isinstance(result, tuple) and len(result) == 2 and isinstance(result[0], int):
-                from .helpers import result_to_wav
-                result = result_to_wav({"audio_out": result})
-            return Response(content=result, media_type="audio/wav")
+                # the background task also frees the lock if the body never started
+                held = False
+                return StreamingResponse(body(), media_type="audio/wav", background=BackgroundTask(release))
+
+            def run():
+                with generation:
+                    result = tts_fn(*args)
+                    if isinstance(result, dict):
+                        from .helpers import result_to_wav
+                        result = result_to_wav(result)
+                    # Detect if (SAMPLE_RATE, audio_numpy) format is returned and convert to WAV if so
+                    elif isinstance(result, tuple) and len(result) == 2 and isinstance(result[0], int):
+                        from .helpers import result_to_wav
+                        result = result_to_wav({"audio_out": result})
+                    return result
+
+            return Response(content=await asyncio.to_thread(run), media_type="audio/wav")
         except Exception as exc:
             logger.exception("tts_fn raised an error")
             raise HTTPException(status_code=500, detail=str(exc))
+        finally:
+            if held:  # acquired but the stream never started (it failed first, or the request was cancelled)
+                generation.release()
 
     @app.get("/v1/audio/voices/{model}")
     async def voices(model: str):
