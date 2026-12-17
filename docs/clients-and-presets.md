@@ -16,7 +16,7 @@ If an API key is set (environment variable `OPENAI_API_KEY`, or the extension's 
 every route except `/`, `/docs` and `/openapi.json` needs `Authorization: Bearer <key>`.
 
 Model ids: `kokoro` (same as `hexgrad/Kokoro-82M`), `chatterbox`, `f5-tts`, `styletts2`, `vall-e-x`,
-`higgs_v2`, and `global_preset` (see [Presets](#presets)). Each engine needs its own extension installed.
+`higgs_v2`, `piper-tts`, and `global_preset` (see [Presets](#presets)). Each engine needs its own extension installed.
 
 ## The speech request
 
@@ -59,6 +59,10 @@ Multilingual: `"model_name": "multilingual"` and `"language_id": "de"` (the para
 **F5-TTS** clones a reference clip, so it needs one: `voice` is a clip (`voices/f5-tts/paget.wav`), or send
 `params.ref_audio_orig`. `params.ref_text` is what the clip says (empty: F5 transcribes it). Other params:
 `remove_silence`, `nfe_step`, `cross_fade_duration`. Without a clip the API answers an error that says so.
+
+**Piper**: model `piper-tts`; `voice` is the name of a voice you downloaded in the Piper tab (a file in
+`data/models/piper`), such as `en_US-lessac-medium`. The voice list shows those names. Params: `length_scale`,
+`noise_scale`, `noise_w`, `sentence_silence`.
 
 ## Presets
 
