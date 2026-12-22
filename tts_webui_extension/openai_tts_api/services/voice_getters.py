@@ -112,3 +112,29 @@ def _get_higgs_v2_voices() -> list[dict]:
 
 register_voice_getter("higgs_v2", _get_higgs_v2_voices)
 
+
+
+# Where the Piper TTS extension keeps downloaded voices (its VOICE_MODEL_DIR).
+PIPER_VOICE_DIR = "data/models/piper"
+
+
+def _get_piper_voices() -> list[dict]:
+    """Downloaded Piper voices: the ``<name>.onnx`` files in data/models/piper.
+
+    The voice is the name without ``.onnx`` (``en_US-lessac-medium``), as the Piper tab lists it.
+    """
+    try:
+        names = sorted(
+            file[: -len(".onnx")]
+            for file in os.listdir(PIPER_VOICE_DIR)
+            if file.endswith(".onnx")
+        )
+    except FileNotFoundError:
+        return []
+    except Exception as e:
+        logger.warning(f"Could not get Piper voices: {e}")
+        return []
+    return [{"label": name, "value": name} for name in names]
+
+
+register_voice_getter("piper-tts", _get_piper_voices)
