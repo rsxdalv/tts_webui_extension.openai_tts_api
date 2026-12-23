@@ -49,6 +49,25 @@ def _in_requested_format(wav: bytes, fmt: ResponseFormatEnum):
     return wav, get_content_type(ResponseFormatEnum.WAV), "wav"
 
 
+class _ClosingStreamingResponse(StreamingResponse):
+    """A StreamingResponse that closes its generator however the response ends.
+
+    Starlette does not close a sync generator whose client went away. The generator
+    of a speech stream holds its model's lock, which would stay taken until the
+    garbage collector got to it, and every later request would wait for it.
+    """
+
+    def __init__(self, generator, **kwargs):
+        super().__init__(generator, **kwargs)
+        self._generator = generator
+
+    async def __call__(self, scope, receive, send):
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            self._generator.close()
+
+
 @router.post("/speech")
 async def create_speech(
     request: CreateSpeechRequest, background_tasks: BackgroundTasks
@@ -63,7 +82,7 @@ async def create_speech(
 
         if request.stream and request.model == "chatterbox":
             # Return streaming response for chatterbox
-            return StreamingResponse(
+            return _ClosingStreamingResponse(
                 generate_speech_stream(request),
                 media_type=content_type,
                 headers={
