@@ -146,19 +146,24 @@ def create_app(
     @app.post("/v1/audio/speech")
     async def speech(req: SpeechRequest):
         args = (req.model, req.input, req.resolved_voice, req.speed, req.params or {})
-        held = False
         try:
             if req.stream and stream_fn is not None:
-                await asyncio.to_thread(generation.acquire)
-                held = True
-                release = _Once(generation.release)
 
                 def start():
-                    chunks = iter(stream_fn(*args))
-                    # pulled here so a failure before any audio is still an HTTP 500
-                    return chunks, next(chunks, None)
+                    # The lock is taken in the same thread call that starts the engine:
+                    # requests waiting for the lock can occupy every worker thread, and
+                    # the one that holds it must not have to ask for another.
+                    generation.acquire()
+                    try:
+                        chunks = iter(stream_fn(*args))
+                        # pulled here so a failure before any audio is still an HTTP 500
+                        return chunks, next(chunks, None)
+                    except BaseException:
+                        generation.release()
+                        raise
 
                 chunks, first = await asyncio.to_thread(start)
+                release = _Once(generation.release)
 
                 def body():
                     try:
@@ -172,7 +177,6 @@ def create_app(
                         release()
 
                 # the background task also frees the lock if the body never started
-                held = False
                 return StreamingResponse(body(), media_type="audio/wav", background=BackgroundTask(release))
 
             def run():
@@ -191,9 +195,6 @@ def create_app(
         except Exception as exc:
             logger.exception("tts_fn raised an error")
             raise HTTPException(status_code=500, detail=str(exc))
-        finally:
-            if held:  # acquired but the stream never started (it failed first, or the request was cancelled)
-                generation.release()
 
     @app.get("/v1/audio/voices/{model}")
     async def voices(model: str):
